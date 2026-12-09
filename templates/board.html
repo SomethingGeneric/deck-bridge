@@ -21,7 +21,13 @@
     <form method="post" action="/logout"><button class="ghost" type="submit">Log out</button></form>
   </header>
 
-  <main id="board" class="board" aria-live="polite"></main>
+  <div class="board-wrap">
+    <div class="board-head">
+      <h1>{{ board_title }}</h1>
+      <span id="boardMeta" class="board-meta"></span>
+    </div>
+    <main id="board" class="board" aria-live="polite"></main>
+  </div>
 
   <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="sheet">

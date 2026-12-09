@@ -66,6 +66,15 @@
     for (const stack of state.stacks) {
       boardEl.appendChild(renderColumn(stack));
     }
+    const cards = state.stacks.reduce((n, s) => n + s.cards.length, 0);
+    const visible = state.stacks.reduce(
+      (n, s) => n + s.cards.filter(matchesFilter).length, 0);
+    const meta = $("boardMeta");
+    if (meta) {
+      meta.textContent = state.filter
+        ? `${visible} of ${cards} cards · ${state.stacks.length} lists`
+        : `${cards} cards · ${state.stacks.length} lists`;
+    }
   }
 
   function renderColumn(stack) {
@@ -89,6 +98,11 @@
     }
     if (!list.children.length) list.appendChild(el("div", "empty", "No cards"));
     col.appendChild(list);
+
+    const foot = el("button", "add-foot", "＋ Add a card");
+    foot.type = "button";
+    foot.onclick = () => openComposer(stack, col);
+    col.appendChild(foot);
 
     col.addEventListener("dragover", (e) => {
       e.preventDefault();
