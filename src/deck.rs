@@ -165,8 +165,23 @@ impl Deck {
     }
 
     /// Deck's update handler wants the whole card back, so read-merge-write.
+    ///
+    /// The stack in the URL is authoritative for Deck, so a client that loaded the board before
+    /// the card moved would yank it back. Resolve the card's current stack first.
     pub async fn update_card(&self, board_id: i64, stack_id: i64, card_id: i64, patch: CardPatch) -> Result<Card> {
-        let mut card = self.card(board_id, stack_id, card_id).await?;
+        // Deck answers a card GET from a stale stack path, so the URL can never be trusted to say
+        // where the card actually lives. Look it up on the board instead.
+        let _ = stack_id;
+        let (_board, stacks) = self.board(board_id).await?;
+        let (current_stack, mut card) = match stacks.iter().find_map(|s| {
+            s.cards
+                .iter()
+                .find(|c| c.id == card_id)
+                .map(|c| (s.id, c.clone()))
+        }) {
+            Some(found) => found,
+            None => return Err(anyhow!("card {card_id} is not on board {board_id}")),
+        };
         if let Some(t) = patch.title {
             card.title = t;
         }
@@ -189,7 +204,7 @@ impl Deck {
         let r = self
             .check(
                 self.http
-                    .put(self.url(&format!("/boards/{board_id}/stacks/{stack_id}/cards/{card_id}")))
+                    .put(self.url(&format!("/boards/{board_id}/stacks/{current_stack}/cards/{card_id}")))
                     .json(&body)
                     .send()
                     .await?,
@@ -229,7 +244,7 @@ impl Deck {
         let r = self
             .check(
                 self.http
-                    .get(self.ocs(&format!("/cards/{card_id}/comments")))
+                    .get(self.ocs(&format!("/cards/{card_id}/comments?limit=200")))
                     .header("Accept", "application/json")
                     .header("OCS-APIRequest", "true")
                     .send()

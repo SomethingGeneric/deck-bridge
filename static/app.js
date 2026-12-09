@@ -12,6 +12,8 @@
     stacks: initial.stacks,
     editing: null,   // card currently open in the modal
     editingStack: null,
+    original: null,  // field values as loaded, so Save only sends real changes
+    moving: new Set(), // card ids with a move in flight
     filter: "",
   };
 
@@ -127,8 +129,16 @@
     col.addEventListener("drop", (e) => {
       e.preventDefault();
       col.classList.remove("drag-over");
-      const data = JSON.parse(e.dataTransfer.getData("text/plain") || "{}");
-      if (data.cardId && data.fromStack !== stack.id) moveCard(data, stack);
+      // Anything can be dropped on a column, including selected text from another page.
+      let data = null;
+      try {
+        data = JSON.parse(e.dataTransfer.getData("text/plain") || "{}");
+      } catch (_) {
+        return;
+      }
+      if (data && typeof data === "object" && data.cardId && data.fromStack !== stack.id) {
+        moveCard(data, stack);
+      }
     });
 
     return col;
@@ -230,9 +240,13 @@
     col.appendChild(wrap);
     box.focus();
 
+    let busy = false;
     const commit = async () => {
+      if (busy) return;
       const title = box.value.trim();
       if (!title) return wrap.remove();
+      busy = true;
+      box.disabled = true;
       try {
         const card = await api(`/api/boards/${state.board.id}/stacks/${stack.id}/cards`, {
           method: "POST",
@@ -244,6 +258,9 @@
         setStatus("Added");
       } catch (err) {
         setStatus(err.message, true);
+      } finally {
+        busy = false;
+        box.disabled = false;
       }
     };
 
@@ -256,9 +273,14 @@
   /* ---------- move ---------- */
 
   async function moveCard(data, targetStack) {
+    if (!data || !data.cardId) return;
+    // The DOM is not re-rendered until the request returns, so a second drag would find the card
+    // in its old stack again and add it to a second column.
+    if (state.moving.has(data.cardId)) return;
+    state.moving.add(data.cardId);
     const source = state.stacks.find((s) => s.id === data.fromStack);
     const card = source && source.cards.find((c) => c.id === data.cardId);
-    if (!card) return;
+    if (!card) { state.moving.delete(data.cardId); return; }
     const order = targetStack.cards.length;
     try {
       await api(`/api/boards/${state.board.id}/cards/${card.id}/move`, {
@@ -272,12 +294,14 @@
       setStatus("Moved");
     } catch (err) {
       setStatus(err.message, true);
+    } finally {
+      state.moving.delete(data.cardId);
     }
   }
 
   /* ---------- modal ---------- */
 
-  async function renderDescription(text) {
+  async function renderDescription(text, cardId) {
     const box = $("cardRendered");
     if (!text || !text.trim()) {
       box.replaceChildren(el("div", "empty", "No description"));
@@ -288,6 +312,8 @@
         method: "POST",
         body: JSON.stringify({ text }),
       });
+      // A slow render must not overwrite whichever card is open now.
+      if (cardId != null && state.editing?.id !== cardId) return;
       // Server-rendered and sanitised by ammonia before it ever reaches the DOM.
       box.innerHTML = r.html;
     } catch (_) {
@@ -310,8 +336,13 @@
     state.editingStack = stack;
     $("cardTitle").value = card.title;
     $("cardDescription").value = card.description || "";
+    state.original = {
+      title: card.title,
+      description: card.description || "",
+      duedate: card.duedate || "",
+    };
     setDescMode(false);
-    renderDescription(card.description || "");
+    renderDescription(card.description || "", card.id);
     $("cardDue").value = card.duedate ? localDate(card.duedate) : "";
     $("cardStack").textContent = `#${card.id} in ${stack.title}`;
 
@@ -338,28 +369,40 @@
     const card = state.editing;
     if (!card) return;
     try {
-      // Keep the original timestamp when the day did not change, so a time-of-day set in Deck is
-      // not silently truncated to midnight.
+      // Send only what changed: the server re-reads the card, so untouched fields keep whatever
+      // an agent wrote in the meantime instead of being overwritten with stale values.
+      const patch = {};
+      const title = $("cardTitle").value.trim() || card.title;
+      if (title !== state.original.title) patch.title = title;
+      const description = $("cardDescription").value;
+      if (description !== state.original.description) patch.description = description;
+
       const dueInput = $("cardDue").value;
-      let due = "";
-      if (dueInput) {
-        due = card.duedate && localDate(card.duedate) === dueInput
-          ? card.duedate
-          : `${dueInput}T00:00:00`;
+      const originalDay = state.original.duedate ? localDate(state.original.duedate) : "";
+      if (dueInput !== originalDay) {
+        // Noon local time, converted to UTC: midnight-over-UTC lands on the previous day for
+        // anyone west of Greenwich.
+        patch.duedate = dueInput ? new Date(`${dueInput}T12:00:00`).toISOString() : "";
+      }
+      if (!Object.keys(patch).length) {
+        closeCard();
+        setStatus("No changes");
+        return;
       }
       const updated = await api(`/api/boards/${state.board.id}/stacks/${card.stackId}/cards/${card.id}`, {
         method: "PUT",
-        body: JSON.stringify({
-          title: $("cardTitle").value.trim() || card.title,
-          description: $("cardDescription").value,
-          duedate: due,
-        }),
+        body: JSON.stringify(patch),
       });
       // Deck's update response may omit labels; keep the ones already rendered.
       if (!updated.labels) updated.labels = card.labels;
       Object.assign(card, updated);
+      state.original = {
+        title: card.title,
+        description: card.description || "",
+        duedate: card.duedate || "",
+      };
       render();
-      await renderDescription(card.description || "");
+      await renderDescription(card.description || "", card.id);
       setDescMode(false);
       closeCard();
       setStatus("Saved");
@@ -372,7 +415,10 @@
     const card = state.editing;
     if (!card) return;
     try {
-      await api(`/api/boards/${state.board.id}/stacks/${card.stackId}/cards/${card.id}/archive`, { method: "POST" });
+      await api(`/api/boards/${state.board.id}/stacks/${card.stackId}/cards/${card.id}/archive`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
       const stack = state.stacks.find((s) => s.id === card.stackId);
       if (stack) stack.cards = stack.cards.filter((c) => c.id !== card.id);
       render();
@@ -388,6 +434,7 @@
     box.replaceChildren(el("div", "empty", "Loading…"));
     try {
       const comments = await api(`/api/cards/${cardId}/comments`);
+      if (state.editing?.id !== cardId) return;
       box.replaceChildren();
       if (!comments.length) box.appendChild(el("div", "empty", "No comments yet"));
       for (const c of comments) {
@@ -455,7 +502,7 @@
     if (editing) {
       setDescMode(true);
     } else {
-      renderDescription($("cardDescription").value);
+      renderDescription($("cardDescription").value, state.editing?.id);
       setDescMode(false);
     }
   };

@@ -46,6 +46,9 @@ struct AppState {
     nc_url: Arc<String>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
     port: u16,
+    /// (failures, window start) for /login. Global rather than per-IP because every request
+    /// reaches Nextcloud from this one process anyway.
+    login_failures: Arc<Mutex<(u32, std::time::Instant)>>,
 }
 
 #[derive(Template)]
@@ -108,6 +111,7 @@ async fn main() -> Result<()> {
         nc_url: Arc::new(nc_url.trim_end_matches('/').to_string()),
         sessions: Arc::new(Mutex::new(HashMap::new())),
         port,
+        login_failures: Arc::new(Mutex::new((0, std::time::Instant::now()))),
     });
 
     let app = Router::new()
@@ -125,6 +129,7 @@ async fn main() -> Result<()> {
         .route("/healthz", get(|| async { "ok" }))
         .nest_service("/static", ServeDir::new("static"))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
+        .layer(middleware::from_fn(no_store))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
@@ -179,12 +184,28 @@ async fn auth(
     }
 }
 
+/// Board HTML and API payloads carry card data; never let a logged-out browser show them from
+/// cache via the back button.
+async fn no_store(req: axum::extract::Request, next: middleware::Next) -> Response {
+    let skip = {
+        let path = req.uri().path();
+        path.starts_with("/static") || path == "/healthz"
+    };
+    let mut res = next.run(req).await;
+    if !skip {
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    }
+    res
+}
+
 async fn root(Extension(deck): Extension<Arc<Deck>>) -> Response {
     match deck.boards().await {
         Ok(boards) => match boards.first() {
             Some(b) => Redirect::to(&format!("/board/{}", b.id)).into_response(),
             None => (StatusCode::SERVICE_UNAVAILABLE, "no Deck boards visible to this account").into_response(),
         },
+        Err(e) if deck::is_unauthorized(&e) => Redirect::to("/login").into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, format!("Deck error: {e:#}")).into_response(),
     }
 }
@@ -197,11 +218,44 @@ async fn login_page() -> Html<String> {
     )
 }
 
+/// Reject a cross-site form POST. Login CSRF lets an attacker sign the victim into the attacker's
+/// account, so comments and edits land in the wrong Deck. Browsers send Origin on POST; if it is
+/// present and does not match Host, refuse.
+fn same_origin(headers: &HeaderMap) -> bool {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        Some(origin) => origin
+            .split_once("://")
+            .map(|(_, h)| h.eq_ignore_ascii_case(host))
+            .unwrap_or(false),
+        None => true,
+    }
+}
+
 async fn login(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "cross-origin login refused").into_response();
+    }
+    {
+        let mut failures = st.login_failures.lock().unwrap_or_else(|e| e.into_inner());
+        if failures.1.elapsed() > std::time::Duration::from_secs(300) {
+            *failures = (0, std::time::Instant::now());
+        }
+        if failures.0 >= 20 {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many failed sign-ins. Try again in a few minutes.",
+            )
+                .into_response();
+        }
+    }
     let username = form.username.trim().to_string();
     if username.is_empty() || form.password.is_empty() {
         return Html(
@@ -234,10 +288,18 @@ async fn login(
 
     match deck.boards().await {
         Ok(_) => {
+            if let Ok(mut failures) = st.login_failures.lock() {
+                *failures = (0, std::time::Instant::now());
+            }
+            let previous = session_id(&headers);
             let sid = random_token();
             match st.sessions.lock() {
                 Ok(mut sessions) => {
                     sessions.retain(|_, s| s.created.elapsed() <= SESSION_TTL);
+                    // Re-login revokes the previous cookie instead of leaving a second live token.
+                    if let Some(old) = previous {
+                        sessions.remove(&old);
+                    }
                     sessions.insert(sid.clone(), Session { user: username, deck, created: std::time::Instant::now() });
                 }
                 Err(_) => {
@@ -266,6 +328,10 @@ async fn login(
             ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
         }
         Err(e) => {
+            if let Ok(mut failures) = st.login_failures.lock() {
+                failures.0 = failures.0.saturating_add(1);
+                failures.1 = std::time::Instant::now();
+            }
             let msg = if deck::is_unauthorized(&e) {
                 "Nextcloud rejected those credentials. Use an app password, not your login password."
             } else {
@@ -355,6 +421,7 @@ async fn api_update_card(
 async fn api_archive_card(
     Extension(deck): Extension<Arc<Deck>>,
     Path((board_id, stack_id, card_id)): Path<(i64, i64, i64)>,
+    Json(_): Json<serde_json::Value>,
 ) -> Response {
     match deck.archive_card(board_id, stack_id, card_id).await {
         Ok(_) => Json(json!({"ok": true})).into_response(),
@@ -401,11 +468,31 @@ fn markdown_to_html(md: &str) -> String {
     opts.insert(Options::ENABLE_TASKLISTS);
     let mut out = String::with_capacity(md.len() + 128);
     html::push_html(&mut out, Parser::new_ext(md, opts));
-    ammonia::clean(&out)
+    // pulldown-cmark emits <input type="checkbox" disabled> for task lists; ammonia's default
+    // allowlist has no <input>, so "[x] done" would lose its checked state.
+    let mut builder = ammonia::Builder::default();
+    builder
+        .add_tags(["input"])
+        .add_tag_attributes("input", ["type", "checked", "disabled"]);
+    builder.clean(&out).to_string()
 }
 
-async fn api_markdown(Json(body): Json<MarkdownReq>) -> Json<serde_json::Value> {
-    Json(json!({ "html": markdown_to_html(&body.text) }))
+async fn api_markdown(Json(body): Json<MarkdownReq>) -> Response {
+    if body.text.len() > 64_000 {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "error": "description is too large to render" })),
+        )
+            .into_response();
+    }
+    match tokio::task::spawn_blocking(move || markdown_to_html(&body.text)).await {
+        Ok(html) => Json(json!({ "html": html })).into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "markdown rendering failed" })),
+        )
+            .into_response(),
+    }
 }
 
 /// Map a Deck failure to a response: 401 when the credentials are dead (so the browser can send
