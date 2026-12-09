@@ -21,7 +21,6 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Form, Json, Router};
-use rand::RngCore;
 use serde::Deserialize;
 use serde_json::json;
 use tower_http::services::ServeDir;
@@ -575,7 +574,7 @@ fn deck_error(e: anyhow::Error) -> Response {
 
 fn random_token() -> String {
     let mut bytes = [0u8; 24];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    rand::fill(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
