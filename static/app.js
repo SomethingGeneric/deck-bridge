@@ -145,10 +145,40 @@
     const desc = (card.description || "").replace(/[#*_>`]/g, "").trim();
     if (desc) node.appendChild(el("div", "card-desc", desc));
 
+    // Tiny decorative 12px stroke icons; the adjacent text carries the meaning.
+    const ICONS = {
+      hash: "M4.5 1.5 3.5 10.5M8.5 1.5l-1 9M1.5 4h9M1.5 8h9",
+      calendar: "M2 3h8a.5.5 0 0 1 .5.5v6.5a.5.5 0 0 1-.5.5H2a.5.5 0 0 1-.5-.5V3.5A.5.5 0 0 1 2 3ZM1.5 5.5h9M4 1.5v3M8 1.5v3",
+      comment: "M2 2h8a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H5.5L3 10.5V8.5H2a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z",
+    };
+    const icon = (name) => {
+      const NS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("class", "foot-icon");
+      svg.setAttribute("viewBox", "0 0 12 12");
+      svg.setAttribute("width", "12");
+      svg.setAttribute("height", "12");
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("focusable", "false");
+      const path = document.createElementNS(NS, "path");
+      path.setAttribute("d", ICONS[name]);
+      svg.appendChild(path);
+      return svg;
+    };
+    const meta = (cls, name, text, srSuffix) => {
+      const span = el("span", cls);
+      span.appendChild(icon(name));
+      span.appendChild(document.createTextNode(text));
+      if (srSuffix) span.appendChild(el("span", "sr-only", srSuffix));
+      return span;
+    };
+
     const foot = el("div", "card-foot");
-    foot.appendChild(el("span", "card-id", `#${card.id}`));
+    const idTag = meta("card-id", "hash", String(card.id));
+    idTag.title = `Card #${card.id}`;
+    foot.appendChild(idTag);
     const due = dueInfo(card.duedate);
-    if (due) foot.appendChild(el("span", `due ${due.cls}`, due.label));
+    if (due) foot.appendChild(meta(`due ${due.cls}`, "calendar", due.label));
     if (card.labels && card.labels.length) {
       const chips = el("span", "chips");
       for (const label of card.labels) {
@@ -158,8 +188,19 @@
       }
       foot.appendChild(chips);
     }
-    if (card.commentsCount) foot.appendChild(el("span", "due", `💬 ${card.commentsCount}`));
-    if (foot.children.length) node.appendChild(foot);
+    if (card.commentsCount) {
+      const n = card.commentsCount;
+      const c = meta("comment-count", "comment", String(n), n === 1 ? " comment" : " comments");
+      c.title = `${n} comment${n === 1 ? "" : "s"}`;
+      foot.appendChild(c);
+    }
+    // Divider separating the id (metadata) from the card's attributes, only if any follow.
+    if (foot.children.length > 1) {
+      const sep = el("span", "foot-sep");
+      sep.setAttribute("aria-hidden", "true");
+      idTag.after(sep);
+    }
+    node.appendChild(foot);
 
     node.addEventListener("dragstart", (e) => {
       node.classList.add("dragging");

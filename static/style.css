@@ -245,22 +245,59 @@ button.danger { background: var(--danger); color: #fff; }
 
 .card-foot { display: flex; align-items: center; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
 
-.due {
+.due,
+.comment-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   font-weight: 600;
-  padding: 1px 7px;
+  line-height: 18px;
+  padding: 0 7px;
   border-radius: 999px;
   background: rgba(255, 255, 255, .07);
   color: #b9c8dc;
+}
+.comment-count { background: transparent; padding: 0 2px; color: var(--muted); }
+
+.foot-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.foot-sep {
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: rgba(255, 255, 255, .1);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 .due.soon { background: rgba(240, 164, 74, .18); color: #f0b46a; }
 .due.overdue { background: rgba(239, 91, 91, .2); color: #ff9d9d; }
 
 .chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .chip {
+  display: inline-flex;
+  align-items: center;
+  line-height: 18px;
   font-size: 10.5px;
   font-weight: 600;
-  padding: 1px 7px;
+  padding: 0 7px;
   border-radius: 999px;
   background: rgba(255, 255, 255, .07);
   color: #c6d4e6;
@@ -466,14 +503,19 @@ button.danger { background: var(--danger); color: #fff; }
 /* ---------- card id bubble ---------- */
 
 .card-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 16px;
   letter-spacing: .02em;
   color: var(--muted);
-  background: rgba(255, 255, 255, .06);
-  border: 1px solid rgba(255, 255, 255, .07);
-  border-radius: 5px;
-  padding: 0 5px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, .06);
+  border-radius: 4px;
+  padding: 0 5px 0 3px;
+  opacity: .8;
 }
-.card:hover .card-id { color: #b9c8dc; }
+.card:hover .card-id { opacity: 1; }
