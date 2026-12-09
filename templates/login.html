@@ -9,10 +9,12 @@
 <body class="centered">
   <form class="login" method="post" action="/login">
     <h1>deck<span>bridge</span></h1>
-    <p class="muted">A quieter window onto Nextcloud Deck.</p>
-    <input type="password" name="password" placeholder="Password" autofocus autocomplete="current-password">
+    <p class="muted">Sign in as yourself so comments and edits are attributed to you.</p>
+    <input type="text" name="username" placeholder="Nextcloud username" autofocus autocomplete="username">
+    <input type="password" name="password" placeholder="App password" autocomplete="current-password">
     {% if has_error %}<p class="error">{{ error }}</p>{% endif %}
     <button type="submit">Sign in</button>
+    <p class="muted small">Use an app password (Settings → Security → App passwords), not your login password.</p>
   </form>
 </body>
 </html>

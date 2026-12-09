@@ -40,8 +40,8 @@ The design goal is narrow on purpose:
 - Add comments from the UI (the same 1000-character limit the API enforces)
 - Archive from the sheet; archived cards disappear from the board
 - Client-side filter across title and description
-- Session login (single shared password) so the app can sit behind a reverse proxy without exposing
-  Nextcloud credentials to the browser
+- **Per-user login**: each person signs in with their own Nextcloud username and an app password, so
+  comments and edits are attributed correctly. The browser never holds credentials - the bridge does
 
 ## The one API quirk worth knowing
 
@@ -66,13 +66,14 @@ All configuration is environment variables:
 | variable | required | meaning |
 |---|---|---|
 | `NC_URL` | yes | Nextcloud base URL, e.g. `https://next.example.com` |
-| `NC_USER` | yes | account the bridge acts as |
-| `NC_TOKEN` | yes | **app password** for that account (not the login password) |
-| `BRIDGE_PASSWORD` | yes | password for this UI's own login |
 | `BRIDGE_PORT` | no | listen port, default `8095` |
 
-Create the app password in Nextcloud under *Settings → Security → App passwords*. Grant the account
-access to the boards the bridge should see; the board list is whatever that account can read.
+There are no per-account settings: **you log in with your own credentials**. Each user creates an
+app password in Nextcloud under *Settings → Security → App passwords* and signs in with it. The
+board list is whatever that account can read, and every write is attributed to that account.
+
+Credentials live only in the in-memory session map - never in a file, never in a cookie. Restarting
+the bridge logs everyone out, which is the intended trade for not persisting secrets.
 
 ## Running it
 
@@ -94,12 +95,19 @@ HTTP upstream behind a TLS-terminating proxy is fine.
 ## Security notes
 
 - The browser never sees the Nextcloud credentials; only this service holds the app password.
-- Sessions are in memory: restarting the bridge logs everyone out. That is deliberate for a
-  single-user tool.
-- The login password is compared in process and is not rate-limited. Put it behind a proxy you
-  trust, or add rate limiting if you expose it to the internet.
+- Sessions are in memory: restarting the bridge logs everyone out, and no credential is written to
+  disk.
+- Login attempts are not rate-limited. Put it behind a proxy you trust, or add rate limiting if you
+  expose it to the internet.
+- App passwords are scoped to the bridge; revoking one in Nextcloud instantly ends that access.
 - Descriptions are displayed as plain text, not rendered markdown, to keep user- and agent-authored
   content from becoming an XSS vector. Rendering markdown safely is a roadmap item.
+
+## Attribution
+
+Because each session carries its own credentials, Deck sees the real actor. A comment written in
+this UI appears in Deck as *that user*, and an agent writing through the API appears as its own
+account. That is the whole reason the shared-password design was dropped.
 
 ## Roadmap
 
@@ -107,7 +115,6 @@ HTTP upstream behind a TLS-terminating proxy is fine.
 - [ ] safe markdown rendering (sanitised)
 - [ ] keyboard-only card moves
 - [ ] board-level stats (cards per stack, overdue count)
-- [ ] optional multi-user login mapped to Deck accounts
 
 ## Publishing the skills
 

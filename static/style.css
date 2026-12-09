@@ -248,3 +248,7 @@ button.danger { background: var(--danger); }
   input[type="search"] { width: 100%; order: 5; }
   .column { width: 85vw; min-width: 85vw; }
 }
+/* signed-in identity */
+.who { font-size: 12px; color: var(--muted); margin-right: 10px; }
+.who strong { color: var(--text); font-weight: 600; }
+.small { font-size: 11px; line-height: 1.4; }
