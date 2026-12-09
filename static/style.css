@@ -462,3 +462,18 @@ button.danger { background: var(--danger); color: #fff; }
 .md hr { border: 0; border-top: 1px solid rgba(255, 255, 255, .1); margin: 14px 0; }
 .md input[type="checkbox"] { margin-right: 6px; }
 .md img { max-width: 100%; border-radius: 6px; }
+
+/* ---------- card id bubble ---------- */
+
+.card-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--muted);
+  background: rgba(255, 255, 255, .06);
+  border: 1px solid rgba(255, 255, 255, .07);
+  border-radius: 5px;
+  padding: 0 5px;
+}
+.card:hover .card-id { color: #b9c8dc; }

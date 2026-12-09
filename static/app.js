@@ -146,6 +146,7 @@
     if (desc) node.appendChild(el("div", "card-desc", desc));
 
     const foot = el("div", "card-foot");
+    foot.appendChild(el("span", "card-id", `#${card.id}`));
     const due = dueInfo(card.duedate);
     if (due) foot.appendChild(el("span", `due ${due.cls}`, due.label));
     if (card.labels && card.labels.length) {
@@ -271,7 +272,7 @@
     setDescMode(false);
     renderDescription(card.description || "");
     $("cardDue").value = card.duedate ? localDate(card.duedate) : "";
-    $("cardStack").textContent = `in ${stack.title}`;
+    $("cardStack").textContent = `#${card.id} in ${stack.title}`;
 
     const labels = $("cardLabels");
     labels.replaceChildren();
