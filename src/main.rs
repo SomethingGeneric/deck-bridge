@@ -45,6 +45,7 @@ struct Session {
 struct AppState {
     nc_url: Arc<String>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    #[allow(dead_code)]
     port: u16,
     /// (failures, window start) for /login. Global rather than per-IP because every request
     /// reaches Nextcloud from this one process anyway.
@@ -101,11 +102,16 @@ struct MarkdownReq {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
-    let nc_url = std::env::var("NC_URL").context("NC_URL is required (e.g. https://next.example.com)")?;
-    let port: u16 = std::env::var("BRIDGE_PORT").unwrap_or_else(|_| "8095".into()).parse()?;
+    let nc_url =
+        std::env::var("NC_URL").context("NC_URL is required (e.g. https://next.example.com)")?;
+    let port: u16 = std::env::var("BRIDGE_PORT")
+        .unwrap_or_else(|_| "8095".into())
+        .parse()?;
 
     let state = Arc::new(AppState {
         nc_url: Arc::new(nc_url.trim_end_matches('/').to_string()),
@@ -120,11 +126,26 @@ async fn main() -> Result<()> {
         .route("/logout", post(logout))
         .route("/board/{board_id}", get(board_page))
         .route("/api/board/{board_id}", get(api_board))
-        .route("/api/boards/{board_id}/stacks/{stack_id}/cards", post(api_create_card))
-        .route("/api/boards/{board_id}/stacks/{stack_id}/cards/{card_id}", put(api_update_card))
-        .route("/api/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/archive", post(api_archive_card))
-        .route("/api/boards/{board_id}/cards/{card_id}/move", post(api_move_card))
-        .route("/api/cards/{card_id}/comments", get(api_comments).post(api_add_comment))
+        .route(
+            "/api/boards/{board_id}/stacks/{stack_id}/cards",
+            post(api_create_card),
+        )
+        .route(
+            "/api/boards/{board_id}/stacks/{stack_id}/cards/{card_id}",
+            put(api_update_card),
+        )
+        .route(
+            "/api/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/archive",
+            post(api_archive_card),
+        )
+        .route(
+            "/api/boards/{board_id}/cards/{card_id}/move",
+            post(api_move_card),
+        )
+        .route(
+            "/api/cards/{card_id}/comments",
+            get(api_comments).post(api_add_comment),
+        )
         .route("/api/markdown", post(api_markdown))
         .route("/healthz", get(|| async { "ok" }))
         .nest_service("/static", ServeDir::new("static"))
@@ -177,9 +198,11 @@ async fn auth(
             req.extensions_mut().insert(s.user.clone());
             next.run(req).await
         }
-        None if path.starts_with("/api") => {
-            (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthenticated"}))).into_response()
-        }
+        None if path.starts_with("/api") => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "unauthenticated"})),
+        )
+            .into_response(),
         None => Redirect::to("/login").into_response(),
     }
 }
@@ -193,8 +216,10 @@ async fn no_store(req: axum::extract::Request, next: middleware::Next) -> Respon
     };
     let mut res = next.run(req).await;
     if !skip {
-        res.headers_mut()
-            .insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
     }
     res
 }
@@ -203,7 +228,11 @@ async fn root(Extension(deck): Extension<Arc<Deck>>) -> Response {
     match deck.boards().await {
         Ok(boards) => match boards.first() {
             Some(b) => Redirect::to(&format!("/board/{}", b.id)).into_response(),
-            None => (StatusCode::SERVICE_UNAVAILABLE, "no Deck boards visible to this account").into_response(),
+            None => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "no Deck boards visible to this account",
+            )
+                .into_response(),
         },
         Err(e) if deck::is_unauthorized(&e) => Redirect::to("/login").into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, format!("Deck error: {e:#}")).into_response(),
@@ -212,9 +241,12 @@ async fn root(Extension(deck): Extension<Arc<Deck>>) -> Response {
 
 async fn login_page() -> Html<String> {
     Html(
-        LoginTemplate { error: String::new(), has_error: false }
-            .render()
-            .unwrap(),
+        LoginTemplate {
+            error: String::new(),
+            has_error: false,
+        }
+        .render()
+        .unwrap(),
     )
 }
 
@@ -271,7 +303,11 @@ async fn login(
 
     // Prove the credentials against Deck before creating a session. Nothing is written to disk:
     // the credential lives in this session map, in memory, and disappears on restart.
-    let deck = match Deck::new((*st.nc_url).clone(), username.clone(), form.password.clone()) {
+    let deck = match Deck::new(
+        (*st.nc_url).clone(),
+        username.clone(),
+        form.password.clone(),
+    ) {
         Ok(d) => Arc::new(d),
         Err(_) => {
             return Html(
@@ -300,7 +336,14 @@ async fn login(
                     if let Some(old) = previous {
                         sessions.remove(&old);
                     }
-                    sessions.insert(sid.clone(), Session { user: username, deck, created: std::time::Instant::now() });
+                    sessions.insert(
+                        sid.clone(),
+                        Session {
+                            user: username,
+                            deck,
+                            created: std::time::Instant::now(),
+                        },
+                    );
                 }
                 Err(_) => {
                     return Html(
@@ -337,7 +380,15 @@ async fn login(
             } else {
                 "Could not reach Nextcloud. Check the server and try again."
             };
-            Html(LoginTemplate { error: msg.into(), has_error: true }.render().unwrap()).into_response()
+            Html(
+                LoginTemplate {
+                    error: msg.into(),
+                    has_error: true,
+                }
+                .render()
+                .unwrap(),
+            )
+            .into_response()
         }
     }
 }
@@ -349,7 +400,10 @@ async fn logout(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response
         }
     }
     (
-        [(header::SET_COOKIE, "bridge_sid=; HttpOnly; Path=/; Max-Age=0".to_string())],
+        [(
+            header::SET_COOKIE,
+            "bridge_sid=; HttpOnly; Path=/; Max-Age=0".to_string(),
+        )],
         Redirect::to("/login"),
     )
         .into_response()
@@ -401,7 +455,10 @@ async fn api_create_card(
     Path((board_id, stack_id)): Path<(i64, i64)>,
     Json(body): Json<NewCard>,
 ) -> Response {
-    match deck.create_card(board_id, stack_id, body.title.trim(), &body.description).await {
+    match deck
+        .create_card(board_id, stack_id, body.title.trim(), &body.description)
+        .await
+    {
         Ok(c) => Json(c).into_response(),
         Err(e) => deck_error(e),
     }
@@ -434,7 +491,10 @@ async fn api_move_card(
     Path((board_id, card_id)): Path<(i64, i64)>,
     Json(body): Json<MoveReq>,
 ) -> Response {
-    match deck.move_card(board_id, body.target_stack, card_id, body.order).await {
+    match deck
+        .move_card(board_id, body.target_stack, card_id, body.order)
+        .await
+    {
         Ok(_) => Json(json!({"ok": true})).into_response(),
         Err(e) => deck_error(e),
     }
@@ -499,9 +559,17 @@ async fn api_markdown(Json(body): Json<MarkdownReq>) -> Response {
 /// the user back to the login page), 502 for everything else.
 fn deck_error(e: anyhow::Error) -> Response {
     if deck::is_unauthorized(&e) {
-        (StatusCode::UNAUTHORIZED, Json(json!({"error": "deck_unauthorized"}))).into_response()
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "deck_unauthorized"})),
+        )
+            .into_response()
     } else {
-        (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{e:#}")}))).into_response()
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("{e:#}")})),
+        )
+            .into_response()
     }
 }
 
@@ -509,4 +577,89 @@ fn random_token() -> String {
     let mut bytes = [0u8; 24];
     rand::thread_rng().fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn markdown_renders_headings_bold_and_lists() {
+        let html = markdown_to_html("# Title\n\nsome **bold** text\n\n- one\n- two\n");
+        assert!(html.contains("<h1>Title</h1>"), "{html}");
+        assert!(html.contains("<strong>bold</strong>"), "{html}");
+        assert!(html.contains("<ul>"), "{html}");
+        assert!(html.contains("<li>one</li>"), "{html}");
+        assert!(html.contains("<li>two</li>"), "{html}");
+    }
+
+    #[test]
+    fn markdown_strips_script_tags() {
+        let html = markdown_to_html("hello\n\n<script>alert(1)</script>\n\nworld");
+        assert!(!html.to_lowercase().contains("<script"), "{html}");
+        assert!(!html.contains("alert(1)"), "{html}");
+        assert!(html.contains("hello") && html.contains("world"), "{html}");
+    }
+
+    #[test]
+    fn markdown_strips_javascript_href() {
+        let html = markdown_to_html(
+            "[click](javascript:alert(1)) and <a href=\"javascript:alert(2)\">raw</a>",
+        );
+        assert!(!html.to_lowercase().contains("javascript:"), "{html}");
+        assert!(html.contains("click") && html.contains("raw"), "{html}");
+    }
+
+    #[test]
+    fn markdown_task_list_keeps_checkbox_and_checked_state() {
+        let html = markdown_to_html("- [x] done\n- [ ] todo\n");
+        assert_eq!(html.matches("<input").count(), 2, "{html}");
+        assert_eq!(html.matches("type=\"checkbox\"").count(), 2, "{html}");
+        // Only the [x] item is checked, and it comes before the unchecked one.
+        assert_eq!(html.matches("checked").count(), 1, "{html}");
+        let checked = html.find("checked").unwrap();
+        let done = html.find("done").unwrap();
+        let todo = html.find("todo").unwrap();
+        assert!(checked < done && done < todo, "{html}");
+    }
+
+    fn headers(host: &str, origin: Option<&str>) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_str(host).unwrap());
+        if let Some(o) = origin {
+            h.insert(header::ORIGIN, HeaderValue::from_str(o).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn same_origin_accepts_matching_origin_and_host() {
+        assert!(same_origin(&headers(
+            "deck.example:8095",
+            Some("http://deck.example:8095")
+        )));
+        assert!(same_origin(&headers(
+            "deck.example",
+            Some("https://DECK.example")
+        )));
+    }
+
+    #[test]
+    fn same_origin_rejects_mismatched_origin() {
+        assert!(!same_origin(&headers(
+            "deck.example",
+            Some("https://evil.example")
+        )));
+        assert!(!same_origin(&headers(
+            "deck.example:8095",
+            Some("http://deck.example:9999")
+        )));
+        assert!(!same_origin(&headers("deck.example", Some("null"))));
+    }
+
+    #[test]
+    fn same_origin_allows_missing_origin() {
+        assert!(same_origin(&headers("deck.example", None)));
+    }
 }

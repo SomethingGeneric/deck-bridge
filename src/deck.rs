@@ -109,20 +109,40 @@ impl Deck {
             return Ok(resp);
         }
         let body = resp.text().await.unwrap_or_default();
-        Err(anyhow!("deck API {}: {}", status, body.chars().take(200).collect::<String>()))
+        Err(anyhow!(
+            "deck API {}: {}",
+            status,
+            body.chars().take(200).collect::<String>()
+        ))
     }
 
     pub async fn boards(&self) -> Result<Vec<Board>> {
-        let r = self.check(self.http.get(self.url("/boards")).send().await?).await?;
+        let r = self
+            .check(self.http.get(self.url("/boards")).send().await?)
+            .await?;
         Ok(r.json().await?)
     }
 
     /// A board plus every stack and its cards. One call: `/boards/{id}/stacks` already
     /// returns stacks with their cards.
     pub async fn board(&self, board_id: i64) -> Result<(Board, Vec<Stack>)> {
-        let r = self.check(self.http.get(self.url(&format!("/boards/{board_id}"))).send().await?).await?;
+        let r = self
+            .check(
+                self.http
+                    .get(self.url(&format!("/boards/{board_id}")))
+                    .send()
+                    .await?,
+            )
+            .await?;
         let board: Board = r.json().await?;
-        let r = self.check(self.http.get(self.url(&format!("/boards/{board_id}/stacks"))).send().await?).await?;
+        let r = self
+            .check(
+                self.http
+                    .get(self.url(&format!("/boards/{board_id}/stacks")))
+                    .send()
+                    .await?,
+            )
+            .await?;
         let mut stacks: Vec<Stack> = r.json().await?;
         // Deck's `order` is what the user sees; sorting by id silently reorders lists.
         stacks.sort_by_key(|s| (s.order, s.id));
@@ -133,11 +153,14 @@ impl Deck {
         Ok((board, stacks))
     }
 
+    #[allow(dead_code)]
     pub async fn card(&self, board_id: i64, stack_id: i64, card_id: i64) -> Result<Card> {
         let r = self
             .check(
                 self.http
-                    .get(self.url(&format!("/boards/{board_id}/stacks/{stack_id}/cards/{card_id}")))
+                    .get(self.url(&format!(
+                        "/boards/{board_id}/stacks/{stack_id}/cards/{card_id}"
+                    )))
                     .send()
                     .await?,
             )
@@ -145,7 +168,13 @@ impl Deck {
         Ok(r.json().await?)
     }
 
-    pub async fn create_card(&self, board_id: i64, stack_id: i64, title: &str, description: &str) -> Result<Card> {
+    pub async fn create_card(
+        &self,
+        board_id: i64,
+        stack_id: i64,
+        title: &str,
+        description: &str,
+    ) -> Result<Card> {
         let body = serde_json::json!({
             "title": title,
             "description": description,
@@ -168,7 +197,13 @@ impl Deck {
     ///
     /// The stack in the URL is authoritative for Deck, so a client that loaded the board before
     /// the card moved would yank it back. Resolve the card's current stack first.
-    pub async fn update_card(&self, board_id: i64, stack_id: i64, card_id: i64, patch: CardPatch) -> Result<Card> {
+    pub async fn update_card(
+        &self,
+        board_id: i64,
+        stack_id: i64,
+        card_id: i64,
+        patch: CardPatch,
+    ) -> Result<Card> {
         // Deck answers a card GET from a stale stack path, so the URL can never be trusted to say
         // where the card actually lives. Look it up on the board instead.
         let _ = stack_id;
@@ -204,7 +239,9 @@ impl Deck {
         let r = self
             .check(
                 self.http
-                    .put(self.url(&format!("/boards/{board_id}/stacks/{current_stack}/cards/{card_id}")))
+                    .put(self.url(&format!(
+                        "/boards/{board_id}/stacks/{current_stack}/cards/{card_id}"
+                    )))
                     .json(&body)
                     .send()
                     .await?,
@@ -215,11 +252,19 @@ impl Deck {
 
     /// Move a card to `target_stack` at `order`. The target stack goes in the URL and the board
     /// is part of the path: `/boards/{board}/stacks/{target}/cards/{card}/reorder`.
-    pub async fn move_card(&self, board_id: i64, target_stack: i64, card_id: i64, order: i64) -> Result<()> {
+    pub async fn move_card(
+        &self,
+        board_id: i64,
+        target_stack: i64,
+        card_id: i64,
+        order: i64,
+    ) -> Result<()> {
         let body = serde_json::json!({ "order": order });
         self.check(
             self.http
-                .put(self.url(&format!("/boards/{board_id}/stacks/{target_stack}/cards/{card_id}/reorder")))
+                .put(self.url(&format!(
+                    "/boards/{board_id}/stacks/{target_stack}/cards/{card_id}/reorder"
+                )))
                 .json(&body)
                 .send()
                 .await?,
@@ -231,7 +276,9 @@ impl Deck {
     pub async fn archive_card(&self, board_id: i64, stack_id: i64, card_id: i64) -> Result<()> {
         self.check(
             self.http
-                .put(self.url(&format!("/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/archive")))
+                .put(self.url(&format!(
+                    "/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/archive"
+                )))
                 .json(&serde_json::json!({}))
                 .send()
                 .await?,
@@ -330,12 +377,69 @@ fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
         out.push(TABLE[(n >> 18) as usize & 63] as char);
         out.push(TABLE[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { TABLE[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { TABLE[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_unauthorized_detects_401() {
+        // Same shape as the error built in `Deck::check`.
+        let e = anyhow!("deck API {}: {}", reqwest::StatusCode::UNAUTHORIZED, "nope");
+        assert!(is_unauthorized(&e));
+        assert!(is_unauthorized(&anyhow!("deck API 401 : bad app password")));
+    }
+
+    #[test]
+    fn is_unauthorized_false_for_500() {
+        let e = anyhow!(
+            "deck API {}: {}",
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            "boom"
+        );
+        assert!(!is_unauthorized(&e));
+    }
+
+    #[test]
+    fn card_patch_with_one_field_leaves_others_none() {
+        let p: CardPatch = serde_json::from_str(r#"{"title":"New title"}"#).unwrap();
+        assert_eq!(p.title.as_deref(), Some("New title"));
+        assert!(p.description.is_none());
+        assert!(p.duedate.is_none());
+
+        let p: CardPatch = serde_json::from_str(r#"{"description":""}"#).unwrap();
+        assert!(p.title.is_none());
+        assert_eq!(p.description.as_deref(), Some(""));
+        assert!(p.duedate.is_none());
+
+        let p: CardPatch =
+            serde_json::from_str(r#"{"duedate":"2026-12-09T12:00:00.000Z"}"#).unwrap();
+        assert!(p.title.is_none());
+        assert!(p.description.is_none());
+        assert_eq!(p.duedate.as_deref(), Some("2026-12-09T12:00:00.000Z"));
+
+        let p: CardPatch = serde_json::from_str("{}").unwrap();
+        assert!(p.title.is_none() && p.description.is_none() && p.duedate.is_none());
+    }
 }
