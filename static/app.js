@@ -425,6 +425,19 @@
     return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
   }
 
+  /* ---------- theme ---------- */
+
+  const THEME_KEY = "deckbridge-theme";
+  const themeSelect = $("themeSelect");
+  if (themeSelect) {
+    themeSelect.value = document.documentElement.dataset.theme || "midnight";
+    themeSelect.addEventListener("change", (e) => {
+      const value = e.target.value;
+      document.documentElement.dataset.theme = value;
+      try { localStorage.setItem(THEME_KEY, value); } catch (_) {}
+    });
+  }
+
   /* ---------- wiring ---------- */
 
   $("boardSelect").addEventListener("change", (e) => {
