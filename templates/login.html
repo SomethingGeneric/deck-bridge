@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · deck-bridge</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="centered">
+  <form class="login" method="post" action="/login">
+    <h1>deck<span>bridge</span></h1>
+    <p class="muted">A quieter window onto Nextcloud Deck.</p>
+    <input type="password" name="password" placeholder="Password" autofocus autocomplete="current-password">
+    {% if has_error %}<p class="error">{{ error }}</p>{% endif %}
+    <button type="submit">Sign in</button>
+  </form>
+</body>
+</html>

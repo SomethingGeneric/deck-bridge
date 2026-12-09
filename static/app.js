@@ -1,0 +1,343 @@
+/* deck-bridge UI: vanilla JS, no build step, no framework.
+ * Every mutation talks to Deck through the bridge's own /api routes, so the browser never holds
+ * credentials and an agent writing to the same API sees identical state. */
+
+(() => {
+  "use strict";
+
+  const raw = document.getElementById("board-data").textContent;
+  const initial = JSON.parse(raw);
+  const state = {
+    board: initial.board,
+    stacks: initial.stacks,
+    editing: null,   // card currently open in the modal
+    editingStack: null,
+    filter: "",
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const boardEl = $("board");
+  const statusEl = $("status");
+  const modal = $("modal");
+
+  /* ---------- helpers ---------- */
+
+  function setStatus(text, isError = false) {
+    statusEl.textContent = text;
+    statusEl.classList.toggle("err", isError);
+    if (text) setTimeout(() => { if (statusEl.textContent === text) statusEl.textContent = ""; }, 2500);
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      headers: { "Content-Type": "application/json" },
+      ...opts,
+    });
+    if (!res.ok) {
+      let detail = res.statusText;
+      try { detail = (await res.json()).error || detail; } catch (_) {}
+      throw new Error(detail);
+    }
+    return res.status === 204 ? null : res.json();
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function dueInfo(duedate) {
+    if (!duedate) return null;
+    const d = new Date(duedate);
+    if (Number.isNaN(d.getTime())) return null;
+    const today = new Date();
+    const days = Math.ceil((d - today) / 86400000);
+    const label = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const cls = days < 0 ? "overdue" : days <= 2 ? "soon" : "";
+    return { label, cls };
+  }
+
+  /* ---------- rendering ---------- */
+
+  function render() {
+    boardEl.replaceChildren();
+    for (const stack of state.stacks) {
+      boardEl.appendChild(renderColumn(stack));
+    }
+  }
+
+  function renderColumn(stack) {
+    const col = el("section", "column");
+    col.dataset.stackId = stack.id;
+
+    const head = el("div", "column-head");
+    head.appendChild(el("span", "column-title", stack.title));
+    head.appendChild(el("span", "count", String(stack.cards.length)));
+    const add = el("button", "add", "+");
+    add.type = "button";
+    add.title = "New card";
+    add.onclick = () => openComposer(stack, col);
+    head.appendChild(add);
+    col.appendChild(head);
+
+    const list = el("div", "cards");
+    for (const card of stack.cards) {
+      if (!matchesFilter(card)) continue;
+      list.appendChild(renderCard(card, stack));
+    }
+    if (!list.children.length) list.appendChild(el("div", "empty", "No cards"));
+    col.appendChild(list);
+
+    col.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      col.classList.add("drag-over");
+    });
+    col.addEventListener("dragleave", () => col.classList.remove("drag-over"));
+    col.addEventListener("drop", (e) => {
+      e.preventDefault();
+      col.classList.remove("drag-over");
+      const data = JSON.parse(e.dataTransfer.getData("text/plain") || "{}");
+      if (data.cardId && data.fromStack !== stack.id) moveCard(data, stack);
+    });
+
+    return col;
+  }
+
+  function renderCard(card, stack) {
+    const node = el("article", "card");
+    node.draggable = true;
+    node.dataset.cardId = card.id;
+    node.dataset.stackId = stack.id;
+
+    node.appendChild(el("div", "card-title", card.title));
+
+    const desc = (card.description || "").replace(/[#*_>`]/g, "").trim();
+    if (desc) node.appendChild(el("div", "card-desc", desc));
+
+    const foot = el("div", "card-foot");
+    const due = dueInfo(card.duedate);
+    if (due) foot.appendChild(el("span", `due ${due.cls}`, due.label));
+    if (card.labels && card.labels.length) {
+      const chips = el("span", "chips");
+      for (const label of card.labels) {
+        const chip = el("span", "chip dot", label.title);
+        chip.style.setProperty("--c", `#${label.color || "4f8cff"}`);
+        chips.appendChild(chip);
+      }
+      foot.appendChild(chips);
+    }
+    if (card.commentsCount) foot.appendChild(el("span", "due", `💬 ${card.commentsCount}`));
+    if (foot.children.length) node.appendChild(foot);
+
+    node.addEventListener("dragstart", (e) => {
+      node.classList.add("dragging");
+      e.dataTransfer.setData("text/plain", JSON.stringify({ cardId: card.id, fromStack: stack.id }));
+      e.dataTransfer.effectAllowed = "move";
+    });
+    node.addEventListener("dragend", () => node.classList.remove("dragging"));
+    node.addEventListener("click", () => openCard(card, stack));
+    return node;
+  }
+
+  function matchesFilter(card) {
+    if (!state.filter) return true;
+    const hay = `${card.title} ${card.description || ""}`.toLowerCase();
+    return hay.includes(state.filter);
+  }
+
+  /* ---------- create ---------- */
+
+  function openComposer(stack, col) {
+    if (col.querySelector(".composer")) return;
+    const wrap = el("div", "composer");
+    const box = el("textarea");
+    box.rows = 3;
+    box.placeholder = "Card title — Enter to add, Esc to cancel";
+    wrap.appendChild(box);
+    col.appendChild(wrap);
+    box.focus();
+
+    const commit = async () => {
+      const title = box.value.trim();
+      if (!title) return wrap.remove();
+      try {
+        const card = await api(`/api/boards/${state.board.id}/stacks/${stack.id}/cards`, {
+          method: "POST",
+          body: JSON.stringify({ title }),
+        });
+        stack.cards.push(card);
+        wrap.remove();
+        render();
+        setStatus("Added");
+      } catch (err) {
+        setStatus(err.message, true);
+      }
+    };
+
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commit(); }
+      if (e.key === "Escape") wrap.remove();
+    });
+  }
+
+  /* ---------- move ---------- */
+
+  async function moveCard(data, targetStack) {
+    const source = state.stacks.find((s) => s.id === data.fromStack);
+    const card = source && source.cards.find((c) => c.id === data.cardId);
+    if (!card) return;
+    const order = targetStack.cards.length;
+    try {
+      await api(`/api/boards/${state.board.id}/cards/${card.id}/move`, {
+        method: "POST",
+        body: JSON.stringify({ target_stack: targetStack.id, order }),
+      });
+      source.cards = source.cards.filter((c) => c.id !== card.id);
+      card.stackId = targetStack.id;
+      targetStack.cards.push(card);
+      render();
+      setStatus("Moved");
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  /* ---------- modal ---------- */
+
+  function openCard(card, stack) {
+    state.editing = card;
+    state.editingStack = stack;
+    $("cardTitle").value = card.title;
+    $("cardDescription").value = card.description || "";
+    $("cardDue").value = card.duedate ? card.duedate.slice(0, 10) : "";
+    $("cardStack").textContent = `in ${stack.title}`;
+
+    const labels = $("cardLabels");
+    labels.replaceChildren();
+    for (const label of card.labels || []) {
+      const chip = el("span", "chip dot", label.title);
+      chip.style.setProperty("--c", `#${label.color || "4f8cff"}`);
+      labels.appendChild(chip);
+    }
+
+    modal.classList.remove("hidden");
+    $("cardTitle").focus();
+    loadComments(card.id);
+  }
+
+  function closeCard() {
+    modal.classList.add("hidden");
+    state.editing = null;
+    state.editingStack = null;
+  }
+
+  async function saveCard() {
+    const card = state.editing;
+    if (!card) return;
+    try {
+      const updated = await api(`/api/boards/${state.board.id}/stacks/${card.stackId}/cards/${card.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          title: $("cardTitle").value.trim() || card.title,
+          description: $("cardDescription").value,
+          duedate: $("cardDue").value,
+        }),
+      });
+      Object.assign(card, updated);
+      render();
+      closeCard();
+      setStatus("Saved");
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  async function archiveCard() {
+    const card = state.editing;
+    if (!card) return;
+    try {
+      await api(`/api/boards/${state.board.id}/stacks/${card.stackId}/cards/${card.id}/archive`, { method: "POST" });
+      const stack = state.stacks.find((s) => s.id === card.stackId);
+      if (stack) stack.cards = stack.cards.filter((c) => c.id !== card.id);
+      render();
+      closeCard();
+      setStatus("Archived");
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  async function loadComments(cardId) {
+    const box = $("comments");
+    box.replaceChildren(el("div", "empty", "Loading…"));
+    try {
+      const comments = await api(`/api/cards/${cardId}/comments`);
+      box.replaceChildren();
+      if (!comments.length) box.appendChild(el("div", "empty", "No comments yet"));
+      for (const c of comments) {
+        const node = el("div", "comment");
+        node.appendChild(el("div", "who", `${c.actorId || "someone"} · ${formatTime(c.creationDateTime)}`));
+        node.appendChild(el("div", "msg", c.message));
+        box.appendChild(node);
+      }
+    } catch (err) {
+      box.replaceChildren(el("div", "empty", err.message));
+    }
+  }
+
+  async function addComment() {
+    const card = state.editing;
+    const box = $("commentBox");
+    const message = box.value.trim();
+    if (!card || !message) return;
+    try {
+      await api(`/api/cards/${card.id}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      });
+      box.value = "";
+      loadComments(card.id);
+      setStatus("Commented");
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  function formatTime(value) {
+    if (!value) return "";
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
+  }
+
+  /* ---------- wiring ---------- */
+
+  $("boardSelect").addEventListener("change", (e) => {
+    window.location.href = `/board/${e.target.value}`;
+  });
+
+  $("search").addEventListener("input", (e) => {
+    state.filter = e.target.value.trim().toLowerCase();
+    render();
+  });
+
+  $("closeModal").onclick = closeCard;
+  $("saveCard").onclick = saveCard;
+  $("archiveCard").onclick = archiveCard;
+  $("addComment").onclick = addComment;
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.classList.contains("hidden")) closeCard();
+    if ((e.metaKey || e.ctrlKey) && e.key === "s" && !modal.classList.contains("hidden")) {
+      e.preventDefault();
+      saveCard();
+    }
+  });
+
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeCard();
+  });
+
+  render();
+})();

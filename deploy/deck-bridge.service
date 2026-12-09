@@ -1,0 +1,21 @@
+[Unit]
+Description=deck-bridge - web UI over Nextcloud Deck
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deckbridge
+Group=deckbridge
+WorkingDirectory=/opt/deck-bridge
+EnvironmentFile=/etc/deck-bridge/env
+ExecStart=/usr/local/bin/deck-bridge
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

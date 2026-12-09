@@ -1,0 +1,25 @@
+[package]
+name = "deck-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "A focused web UI over the Nextcloud Deck API, so a human and an AI agent can work the same cards"
+license = "MIT"
+
+[dependencies]
+axum = "0.8"
+anyhow = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+askama = "0.12"
+tower-http = { version = "0.6", features = ["fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = { version = "0.4", features = ["serde"] }
+rand = "0.8"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true

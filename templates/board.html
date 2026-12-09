@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ board_title }} · deck-bridge</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">deck<span>bridge</span></div>
+    <select id="boardSelect" aria-label="Board">
+      {% for b in boards %}
+      <option value="{{ b.id }}"{% if b.id == board_id %} selected{% endif %}>{{ b.title }}</option>
+      {% endfor %}
+    </select>
+    <input id="search" type="search" placeholder="Filter cards…" autocomplete="off">
+    <div class="spacer"></div>
+    <span id="status" class="status" role="status"></span>
+    <form method="post" action="/logout"><button class="ghost" type="submit">Log out</button></form>
+  </header>
+
+  <main id="board" class="board" aria-live="polite"></main>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="sheet">
+      <div class="sheet-head">
+        <input id="cardTitle" class="title-input" aria-label="Card title">
+        <button id="closeModal" class="ghost" type="button">Close</button>
+      </div>
+      <div class="sheet-meta">
+        <label>Due <input id="cardDue" type="date"></label>
+        <span id="cardLabels" class="chips"></span>
+        <span id="cardStack" class="muted"></span>
+      </div>
+      <label class="field">Description
+        <textarea id="cardDescription" rows="10" placeholder="Markdown…"></textarea>
+      </label>
+      <div class="sheet-actions">
+        <button id="saveCard" type="button">Save</button>
+        <button id="archiveCard" class="danger" type="button">Archive</button>
+      </div>
+      <h3>Comments</h3>
+      <div id="comments" class="comments"></div>
+      <textarea id="commentBox" rows="2" placeholder="Add a comment…"></textarea>
+      <button id="addComment" type="button">Comment</button>
+    </div>
+  </div>
+
+  <script id="board-data" type="application/json">{{ data_json|safe }}</script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
