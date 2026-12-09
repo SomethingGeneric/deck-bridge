@@ -90,6 +90,11 @@ struct CommentReq {
     message: String,
 }
 
+#[derive(Deserialize)]
+struct MarkdownReq {
+    text: String,
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -116,6 +121,7 @@ async fn main() -> Result<()> {
         .route("/api/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/archive", post(api_archive_card))
         .route("/api/boards/{board_id}/cards/{card_id}/move", post(api_move_card))
         .route("/api/cards/{card_id}/comments", get(api_comments).post(api_add_comment))
+        .route("/api/markdown", post(api_markdown))
         .route("/healthz", get(|| async { "ok" }))
         .nest_service("/static", ServeDir::new("static"))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
@@ -383,6 +389,23 @@ async fn api_add_comment(
         Ok(c) => Json(c).into_response(),
         Err(e) => deck_error(e),
     }
+}
+
+/// Render card markdown to HTML and sanitise it. Ammonia's default allowlist drops scripts,
+/// event handlers, styles and javascript: URLs, so the result is safe to hand to innerHTML.
+fn markdown_to_html(md: &str) -> String {
+    use pulldown_cmark::{html, Options, Parser};
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_TABLES);
+    opts.insert(Options::ENABLE_STRIKETHROUGH);
+    opts.insert(Options::ENABLE_TASKLISTS);
+    let mut out = String::with_capacity(md.len() + 128);
+    html::push_html(&mut out, Parser::new_ext(md, opts));
+    ammonia::clean(&out)
+}
+
+async fn api_markdown(Json(body): Json<MarkdownReq>) -> Json<serde_json::Value> {
+    Json(json!({ "html": markdown_to_html(&body.text) }))
 }
 
 /// Map a Deck failure to a response: 401 when the credentials are dead (so the browser can send

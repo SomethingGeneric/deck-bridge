@@ -40,9 +40,14 @@
         <span id="cardLabels" class="chips"></span>
         <span id="cardStack" class="muted"></span>
       </div>
-      <label class="field">Description
-        <textarea id="cardDescription" rows="10" placeholder="Markdown…"></textarea>
-      </label>
+      <div class="field">
+        <div class="md-head">
+          <span id="descMode">Rendered</span>
+          <button id="toggleEdit" class="ghost" type="button">Edit</button>
+        </div>
+        <div id="cardRendered" class="md"></div>
+        <textarea id="cardDescription" class="hidden" rows="12" placeholder="Markdown…"></textarea>
+      </div>
       <div class="sheet-actions">
         <button id="saveCard" type="button">Save</button>
         <button id="archiveCard" class="danger" type="button">Archive</button>

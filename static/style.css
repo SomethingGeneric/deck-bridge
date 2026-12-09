@@ -397,3 +397,68 @@ button.danger { background: var(--danger); color: #fff; }
   .board-wrap { padding: 16px 14px 0; }
   .column { width: 84vw; min-width: 84vw; }
 }
+
+/* ---------- rendered markdown ---------- */
+
+.hidden { display: none !important; }
+
+.md-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.md-head span { font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; }
+.md-head button { padding: 2px 10px; font-size: 12px; }
+
+.md {
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--text);
+  background: rgba(255, 255, 255, .03);
+  border: 1px solid rgba(255, 255, 255, .07);
+  border-radius: 9px;
+  padding: 12px 14px;
+  max-height: 46vh;
+  overflow-y: auto;
+  word-wrap: break-word;
+}
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 10px; }
+.md h1, .md h2, .md h3, .md h4 { margin: 16px 0 8px; line-height: 1.3; }
+.md h1 { font-size: 20px; }
+.md h2 { font-size: 17px; }
+.md h3 { font-size: 15px; }
+.md h4 { font-size: 14px; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md li { margin: 3px 0; }
+.md code {
+  background: rgba(255, 255, 255, .08);
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.md pre {
+  background: #0e1620;
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  margin: 0 0 12px;
+}
+.md pre code { background: transparent; padding: 0; }
+.md blockquote {
+  margin: 0 0 12px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+  background: rgba(255, 255, 255, .03);
+}
+.md a { color: var(--accent); }
+.md table { border-collapse: collapse; margin: 0 0 12px; font-size: 12.5px; }
+.md th, .md td { border: 1px solid rgba(255, 255, 255, .1); padding: 5px 9px; text-align: left; }
+.md hr { border: 0; border-top: 1px solid rgba(255, 255, 255, .1); margin: 14px 0; }
+.md input[type="checkbox"] { margin-right: 6px; }
+.md img { max-width: 100%; border-radius: 6px; }

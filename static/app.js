@@ -235,11 +235,41 @@
 
   /* ---------- modal ---------- */
 
+  async function renderDescription(text) {
+    const box = $("cardRendered");
+    if (!text || !text.trim()) {
+      box.replaceChildren(el("div", "empty", "No description"));
+      return;
+    }
+    try {
+      const r = await api("/api/markdown", {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      });
+      // Server-rendered and sanitised by ammonia before it ever reaches the DOM.
+      box.innerHTML = r.html;
+    } catch (_) {
+      box.textContent = text;
+    }
+  }
+
+  function setDescMode(editing) {
+    const ta = $("cardDescription");
+    const rendered = $("cardRendered");
+    ta.classList.toggle("hidden", !editing);
+    rendered.classList.toggle("hidden", editing);
+    $("descMode").textContent = editing ? "Editing markdown" : "Rendered";
+    $("toggleEdit").textContent = editing ? "Preview" : "Edit";
+    if (editing) ta.focus();
+  }
+
   function openCard(card, stack) {
     state.editing = card;
     state.editingStack = stack;
     $("cardTitle").value = card.title;
     $("cardDescription").value = card.description || "";
+    setDescMode(false);
+    renderDescription(card.description || "");
     $("cardDue").value = card.duedate ? localDate(card.duedate) : "";
     $("cardStack").textContent = `in ${stack.title}`;
 
@@ -287,6 +317,8 @@
       if (!updated.labels) updated.labels = card.labels;
       Object.assign(card, updated);
       render();
+      await renderDescription(card.description || "");
+      setDescMode(false);
       closeCard();
       setStatus("Saved");
     } catch (err) {
@@ -363,6 +395,15 @@
   });
 
   $("closeModal").onclick = closeCard;
+  $("toggleEdit").onclick = () => {
+    const editing = $("cardDescription").classList.contains("hidden");
+    if (editing) {
+      setDescMode(true);
+    } else {
+      renderDescription($("cardDescription").value);
+      setDescMode(false);
+    }
+  };
   $("saveCard").onclick = saveCard;
   $("archiveCard").onclick = archiveCard;
   $("addComment").onclick = addComment;
