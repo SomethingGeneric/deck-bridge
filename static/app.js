@@ -12,6 +12,8 @@
     stacks: initial.stacks,
     editing: null,   // card currently open in the modal
     editingStack: null,
+    original: null,  // field values as loaded, so Save only sends real changes
+    moving: new Set(), // card ids with a move in flight
     filter: "",
   };
 
@@ -127,8 +129,16 @@
     col.addEventListener("drop", (e) => {
       e.preventDefault();
       col.classList.remove("drag-over");
-      const data = JSON.parse(e.dataTransfer.getData("text/plain") || "{}");
-      if (data.cardId && data.fromStack !== stack.id) moveCard(data, stack);
+      // Anything can be dropped on a column, including selected text from another page.
+      let data = null;
+      try {
+        data = JSON.parse(e.dataTransfer.getData("text/plain") || "{}");
+      } catch (_) {
+        return;
+      }
+      if (data && typeof data === "object" && data.cardId && data.fromStack !== stack.id) {
+        moveCard(data, stack);
+      }
     });
 
     return col;
@@ -145,9 +155,40 @@
     const desc = (card.description || "").replace(/[#*_>`]/g, "").trim();
     if (desc) node.appendChild(el("div", "card-desc", desc));
 
+    // Tiny decorative 12px stroke icons; the adjacent text carries the meaning.
+    const ICONS = {
+      hash: "M4.5 1.5 3.5 10.5M8.5 1.5l-1 9M1.5 4h9M1.5 8h9",
+      calendar: "M2 3h8a.5.5 0 0 1 .5.5v6.5a.5.5 0 0 1-.5.5H2a.5.5 0 0 1-.5-.5V3.5A.5.5 0 0 1 2 3ZM1.5 5.5h9M4 1.5v3M8 1.5v3",
+      comment: "M2 2h8a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H5.5L3 10.5V8.5H2a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z",
+    };
+    const icon = (name) => {
+      const NS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("class", "foot-icon");
+      svg.setAttribute("viewBox", "0 0 12 12");
+      svg.setAttribute("width", "12");
+      svg.setAttribute("height", "12");
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("focusable", "false");
+      const path = document.createElementNS(NS, "path");
+      path.setAttribute("d", ICONS[name]);
+      svg.appendChild(path);
+      return svg;
+    };
+    const meta = (cls, name, text, srSuffix) => {
+      const span = el("span", cls);
+      span.appendChild(icon(name));
+      span.appendChild(document.createTextNode(text));
+      if (srSuffix) span.appendChild(el("span", "sr-only", srSuffix));
+      return span;
+    };
+
     const foot = el("div", "card-foot");
+    const idTag = meta("card-id", "hash", String(card.id));
+    idTag.title = `Card #${card.id}`;
+    foot.appendChild(idTag);
     const due = dueInfo(card.duedate);
-    if (due) foot.appendChild(el("span", `due ${due.cls}`, due.label));
+    if (due) foot.appendChild(meta(`due ${due.cls}`, "calendar", due.label));
     if (card.labels && card.labels.length) {
       const chips = el("span", "chips");
       for (const label of card.labels) {
@@ -157,8 +198,19 @@
       }
       foot.appendChild(chips);
     }
-    if (card.commentsCount) foot.appendChild(el("span", "due", `💬 ${card.commentsCount}`));
-    if (foot.children.length) node.appendChild(foot);
+    if (card.commentsCount) {
+      const n = card.commentsCount;
+      const c = meta("comment-count", "comment", String(n), n === 1 ? " comment" : " comments");
+      c.title = `${n} comment${n === 1 ? "" : "s"}`;
+      foot.appendChild(c);
+    }
+    // Divider separating the id (metadata) from the card's attributes, only if any follow.
+    if (foot.children.length > 1) {
+      const sep = el("span", "foot-sep");
+      sep.setAttribute("aria-hidden", "true");
+      idTag.after(sep);
+    }
+    node.appendChild(foot);
 
     node.addEventListener("dragstart", (e) => {
       node.classList.add("dragging");
@@ -188,9 +240,13 @@
     col.appendChild(wrap);
     box.focus();
 
+    let busy = false;
     const commit = async () => {
+      if (busy) return;
       const title = box.value.trim();
       if (!title) return wrap.remove();
+      busy = true;
+      box.disabled = true;
       try {
         const card = await api(`/api/boards/${state.board.id}/stacks/${stack.id}/cards`, {
           method: "POST",
@@ -202,6 +258,9 @@
         setStatus("Added");
       } catch (err) {
         setStatus(err.message, true);
+      } finally {
+        busy = false;
+        box.disabled = false;
       }
     };
 
@@ -214,9 +273,14 @@
   /* ---------- move ---------- */
 
   async function moveCard(data, targetStack) {
+    if (!data || !data.cardId) return;
+    // The DOM is not re-rendered until the request returns, so a second drag would find the card
+    // in its old stack again and add it to a second column.
+    if (state.moving.has(data.cardId)) return;
+    state.moving.add(data.cardId);
     const source = state.stacks.find((s) => s.id === data.fromStack);
     const card = source && source.cards.find((c) => c.id === data.cardId);
-    if (!card) return;
+    if (!card) { state.moving.delete(data.cardId); return; }
     const order = targetStack.cards.length;
     try {
       await api(`/api/boards/${state.board.id}/cards/${card.id}/move`, {
@@ -230,12 +294,14 @@
       setStatus("Moved");
     } catch (err) {
       setStatus(err.message, true);
+    } finally {
+      state.moving.delete(data.cardId);
     }
   }
 
   /* ---------- modal ---------- */
 
-  async function renderDescription(text) {
+  async function renderDescription(text, cardId) {
     const box = $("cardRendered");
     if (!text || !text.trim()) {
       box.replaceChildren(el("div", "empty", "No description"));
@@ -246,6 +312,8 @@
         method: "POST",
         body: JSON.stringify({ text }),
       });
+      // A slow render must not overwrite whichever card is open now.
+      if (cardId != null && state.editing?.id !== cardId) return;
       // Server-rendered and sanitised by ammonia before it ever reaches the DOM.
       box.innerHTML = r.html;
     } catch (_) {
@@ -268,10 +336,15 @@
     state.editingStack = stack;
     $("cardTitle").value = card.title;
     $("cardDescription").value = card.description || "";
+    state.original = {
+      title: card.title,
+      description: card.description || "",
+      duedate: card.duedate || "",
+    };
     setDescMode(false);
-    renderDescription(card.description || "");
+    renderDescription(card.description || "", card.id);
     $("cardDue").value = card.duedate ? localDate(card.duedate) : "";
-    $("cardStack").textContent = `in ${stack.title}`;
+    $("cardStack").textContent = `#${card.id} in ${stack.title}`;
 
     const labels = $("cardLabels");
     labels.replaceChildren();
@@ -296,28 +369,40 @@
     const card = state.editing;
     if (!card) return;
     try {
-      // Keep the original timestamp when the day did not change, so a time-of-day set in Deck is
-      // not silently truncated to midnight.
+      // Send only what changed: the server re-reads the card, so untouched fields keep whatever
+      // an agent wrote in the meantime instead of being overwritten with stale values.
+      const patch = {};
+      const title = $("cardTitle").value.trim() || card.title;
+      if (title !== state.original.title) patch.title = title;
+      const description = $("cardDescription").value;
+      if (description !== state.original.description) patch.description = description;
+
       const dueInput = $("cardDue").value;
-      let due = "";
-      if (dueInput) {
-        due = card.duedate && localDate(card.duedate) === dueInput
-          ? card.duedate
-          : `${dueInput}T00:00:00`;
+      const originalDay = state.original.duedate ? localDate(state.original.duedate) : "";
+      if (dueInput !== originalDay) {
+        // Noon local time, converted to UTC: midnight-over-UTC lands on the previous day for
+        // anyone west of Greenwich.
+        patch.duedate = dueInput ? new Date(`${dueInput}T12:00:00`).toISOString() : "";
+      }
+      if (!Object.keys(patch).length) {
+        closeCard();
+        setStatus("No changes");
+        return;
       }
       const updated = await api(`/api/boards/${state.board.id}/stacks/${card.stackId}/cards/${card.id}`, {
         method: "PUT",
-        body: JSON.stringify({
-          title: $("cardTitle").value.trim() || card.title,
-          description: $("cardDescription").value,
-          duedate: due,
-        }),
+        body: JSON.stringify(patch),
       });
       // Deck's update response may omit labels; keep the ones already rendered.
       if (!updated.labels) updated.labels = card.labels;
       Object.assign(card, updated);
+      state.original = {
+        title: card.title,
+        description: card.description || "",
+        duedate: card.duedate || "",
+      };
       render();
-      await renderDescription(card.description || "");
+      await renderDescription(card.description || "", card.id);
       setDescMode(false);
       closeCard();
       setStatus("Saved");
@@ -330,7 +415,10 @@
     const card = state.editing;
     if (!card) return;
     try {
-      await api(`/api/boards/${state.board.id}/stacks/${card.stackId}/cards/${card.id}/archive`, { method: "POST" });
+      await api(`/api/boards/${state.board.id}/stacks/${card.stackId}/cards/${card.id}/archive`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
       const stack = state.stacks.find((s) => s.id === card.stackId);
       if (stack) stack.cards = stack.cards.filter((c) => c.id !== card.id);
       render();
@@ -346,6 +434,7 @@
     box.replaceChildren(el("div", "empty", "Loading…"));
     try {
       const comments = await api(`/api/cards/${cardId}/comments`);
+      if (state.editing?.id !== cardId) return;
       box.replaceChildren();
       if (!comments.length) box.appendChild(el("div", "empty", "No comments yet"));
       for (const c of comments) {
@@ -383,6 +472,19 @@
     return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
   }
 
+  /* ---------- theme ---------- */
+
+  const THEME_KEY = "deckbridge-theme";
+  const themeSelect = $("themeSelect");
+  if (themeSelect) {
+    themeSelect.value = document.documentElement.dataset.theme || "midnight";
+    themeSelect.addEventListener("change", (e) => {
+      const value = e.target.value;
+      document.documentElement.dataset.theme = value;
+      try { localStorage.setItem(THEME_KEY, value); } catch (_) {}
+    });
+  }
+
   /* ---------- wiring ---------- */
 
   $("boardSelect").addEventListener("change", (e) => {
@@ -400,7 +502,7 @@
     if (editing) {
       setDescMode(true);
     } else {
-      renderDescription($("cardDescription").value);
+      renderDescription($("cardDescription").value, state.editing?.id);
       setDescMode(false);
     }
   };

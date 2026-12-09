@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ board_title }} · deck-bridge</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script>try{var t=localStorage.getItem("deckbridge-theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
 </head>
 <body>
   <header class="topbar">
@@ -17,6 +18,13 @@
     <input id="search" type="search" placeholder="Filter cards…" autocomplete="off">
     <div class="spacer"></div>
     <span id="status" class="status" role="status"></span>
+    <label class="theme-pick"><span class="sr-only">Theme</span>
+      <select id="themeSelect" aria-label="Theme">
+        <option value="midnight">Midnight</option>
+        <option value="plain">Plain dark</option>
+        <option value="light">Light</option>
+      </select>
+    </label>
     <span class="who">signed in as <strong>{{ user }}</strong></span>
     <form method="post" action="/logout"><button class="ghost" type="submit">Log out</button></form>
   </header>
