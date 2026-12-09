@@ -32,10 +32,13 @@ mod deck;
 
 use deck::{CardPatch, Deck};
 
+const SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
 #[derive(Clone)]
 struct Session {
     user: String,
     deck: Arc<Deck>,
+    created: std::time::Instant,
 }
 
 #[derive(Clone)]
@@ -144,8 +147,18 @@ async fn auth(
         return next.run(req).await;
     }
 
-    let session = session_id(req.headers())
-        .and_then(|sid| st.sessions.lock().ok().and_then(|s| s.get(&sid).cloned()));
+    let session = session_id(req.headers()).and_then(|sid| {
+        let mut guard = st.sessions.lock().ok()?;
+        let expired = guard
+            .get(&sid)
+            .map(|s| s.created.elapsed() > SESSION_TTL)
+            .unwrap_or(false);
+        if expired {
+            guard.remove(&sid);
+            return None;
+        }
+        guard.get(&sid).cloned()
+    });
 
     match session {
         Some(s) => {
@@ -178,7 +191,11 @@ async fn login_page() -> Html<String> {
     )
 }
 
-async fn login(State(st): State<Arc<AppState>>, Form(form): Form<LoginForm>) -> Response {
+async fn login(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<LoginForm>,
+) -> Response {
     let username = form.username.trim().to_string();
     if username.is_empty() || form.password.is_empty() {
         return Html(
@@ -212,22 +229,44 @@ async fn login(State(st): State<Arc<AppState>>, Form(form): Form<LoginForm>) -> 
     match deck.boards().await {
         Ok(_) => {
             let sid = random_token();
-            if let Ok(mut sessions) = st.sessions.lock() {
-                sessions.insert(sid.clone(), Session { user: username, deck });
+            match st.sessions.lock() {
+                Ok(mut sessions) => {
+                    sessions.retain(|_, s| s.created.elapsed() <= SESSION_TTL);
+                    sessions.insert(sid.clone(), Session { user: username, deck, created: std::time::Instant::now() });
+                }
+                Err(_) => {
+                    return Html(
+                        LoginTemplate {
+                            error: "Internal session error - try again.".into(),
+                            has_error: true,
+                        }
+                        .render()
+                        .unwrap(),
+                    )
+                    .into_response()
+                }
             }
-            let cookie = format!("bridge_sid={sid}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000");
+            // Only mark the cookie Secure when the request actually arrived over TLS (the proxy
+            // terminates it); a plain-HTTP dev request would otherwise never get a cookie back.
+            let https = headers
+                .get("x-forwarded-proto")
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.eq_ignore_ascii_case("https"))
+                .unwrap_or(false);
+            let secure = if https { "; Secure" } else { "" };
+            let cookie = format!(
+                "bridge_sid={sid}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000{secure}"
+            );
             ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
         }
-        Err(_) => Html(
-            LoginTemplate {
-                error: "Nextcloud rejected those credentials. Use an app password, not your login password."
-                    .into(),
-                has_error: true,
-            }
-            .render()
-            .unwrap(),
-        )
-        .into_response(),
+        Err(e) => {
+            let msg = if deck::is_unauthorized(&e) {
+                "Nextcloud rejected those credentials. Use an app password, not your login password."
+            } else {
+                "Could not reach Nextcloud. Check the server and try again."
+            };
+            Html(LoginTemplate { error: msg.into(), has_error: true }.render().unwrap()).into_response()
+        }
     }
 }
 
@@ -251,6 +290,9 @@ async fn board_page(
 ) -> Response {
     let (board, stacks) = match deck.board(board_id).await {
         Ok(v) => v,
+        Err(e) if deck::is_unauthorized(&e) => {
+            return Redirect::to("/login").into_response();
+        }
         Err(e) => return (StatusCode::BAD_GATEWAY, format!("Deck error: {e:#}")).into_response(),
     };
     let boards = deck.boards().await.unwrap_or_default();
@@ -278,7 +320,7 @@ async fn board_page(
 async fn api_board(Extension(deck): Extension<Arc<Deck>>, Path(board_id): Path<i64>) -> Response {
     match deck.board(board_id).await {
         Ok((board, stacks)) => Json(json!({"board": board, "stacks": stacks})).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{e:#}")}))).into_response(),
+        Err(e) => deck_error(e),
     }
 }
 
@@ -289,7 +331,7 @@ async fn api_create_card(
 ) -> Response {
     match deck.create_card(board_id, stack_id, body.title.trim(), &body.description).await {
         Ok(c) => Json(c).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{e:#}")}))).into_response(),
+        Err(e) => deck_error(e),
     }
 }
 
@@ -300,7 +342,7 @@ async fn api_update_card(
 ) -> Response {
     match deck.update_card(board_id, stack_id, card_id, patch).await {
         Ok(c) => Json(c).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{e:#}")}))).into_response(),
+        Err(e) => deck_error(e),
     }
 }
 
@@ -310,7 +352,7 @@ async fn api_archive_card(
 ) -> Response {
     match deck.archive_card(board_id, stack_id, card_id).await {
         Ok(_) => Json(json!({"ok": true})).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{e:#}")}))).into_response(),
+        Err(e) => deck_error(e),
     }
 }
 
@@ -321,14 +363,14 @@ async fn api_move_card(
 ) -> Response {
     match deck.move_card(board_id, body.target_stack, card_id, body.order).await {
         Ok(_) => Json(json!({"ok": true})).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{e:#}")}))).into_response(),
+        Err(e) => deck_error(e),
     }
 }
 
 async fn api_comments(Extension(deck): Extension<Arc<Deck>>, Path(card_id): Path<i64>) -> Response {
     match deck.comments(card_id).await {
         Ok(c) => Json(c).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{e:#}")}))).into_response(),
+        Err(e) => deck_error(e),
     }
 }
 
@@ -339,7 +381,17 @@ async fn api_add_comment(
 ) -> Response {
     match deck.add_comment(card_id, &body.message).await {
         Ok(c) => Json(c).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{e:#}")}))).into_response(),
+        Err(e) => deck_error(e),
+    }
+}
+
+/// Map a Deck failure to a response: 401 when the credentials are dead (so the browser can send
+/// the user back to the login page), 502 for everything else.
+fn deck_error(e: anyhow::Error) -> Response {
+    if deck::is_unauthorized(&e) {
+        (StatusCode::UNAUTHORIZED, Json(json!({"error": "deck_unauthorized"}))).into_response()
+    } else {
+        (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{e:#}")}))).into_response()
     }
 }
 

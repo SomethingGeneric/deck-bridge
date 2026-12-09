@@ -66,6 +66,8 @@ pub struct Stack {
     pub id: i64,
     pub title: String,
     #[serde(default)]
+    pub order: i64,
+    #[serde(default)]
     pub board_id: i64,
     #[serde(default)]
     pub cards: Vec<Card>,
@@ -122,7 +124,8 @@ impl Deck {
         let board: Board = r.json().await?;
         let r = self.check(self.http.get(self.url(&format!("/boards/{board_id}/stacks"))).send().await?).await?;
         let mut stacks: Vec<Stack> = r.json().await?;
-        stacks.sort_by_key(|s| s.id);
+        // Deck's `order` is what the user sees; sorting by id silently reorders lists.
+        stacks.sort_by_key(|s| (s.order, s.id));
         for stack in &mut stacks {
             stack.cards.retain(|c| !c.archived);
             stack.cards.sort_by_key(|c| c.order);
@@ -264,6 +267,12 @@ pub struct Ocs<T> {
 #[derive(Debug, Deserialize)]
 pub struct OcsBody<T> {
     pub data: T,
+}
+
+/// True when Deck rejected the credentials (expired/revoked app password).
+pub fn is_unauthorized(e: &anyhow::Error) -> bool {
+    let msg = e.to_string();
+    msg.contains(" 401 ") || msg.contains("401 Unauthorized")
 }
 
 fn owner_uid(owner: Option<&serde_json::Value>) -> String {

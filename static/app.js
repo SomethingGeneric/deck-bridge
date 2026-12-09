@@ -33,6 +33,10 @@
       headers: { "Content-Type": "application/json" },
       ...opts,
     });
+    if (res.status === 401) {
+      window.location.href = "/login";
+      throw new Error("Signed out");
+    }
     if (!res.ok) {
       let detail = res.statusText;
       try { detail = (await res.json()).error || detail; } catch (_) {}
@@ -48,12 +52,23 @@
     return node;
   }
 
+  // Deck stores UTC, but a card is "due" on a calendar day where the user is. Compare local
+  // calendar days, not instants, or a card due today reads as overdue after 19:00 in UTC-5.
+  function localDate(value) {
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return "";
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
   function dueInfo(duedate) {
     if (!duedate) return null;
     const d = new Date(duedate);
     if (Number.isNaN(d.getTime())) return null;
     const today = new Date();
-    const days = Math.ceil((d - today) / 86400000);
+    const a = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const b = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const days = Math.round((a - b) / 86400000);
     const label = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
     const cls = days < 0 ? "overdue" : days <= 2 ? "soon" : "";
     return { label, cls };
@@ -225,7 +240,7 @@
     state.editingStack = stack;
     $("cardTitle").value = card.title;
     $("cardDescription").value = card.description || "";
-    $("cardDue").value = card.duedate ? card.duedate.slice(0, 10) : "";
+    $("cardDue").value = card.duedate ? localDate(card.duedate) : "";
     $("cardStack").textContent = `in ${stack.title}`;
 
     const labels = $("cardLabels");
@@ -251,14 +266,25 @@
     const card = state.editing;
     if (!card) return;
     try {
+      // Keep the original timestamp when the day did not change, so a time-of-day set in Deck is
+      // not silently truncated to midnight.
+      const dueInput = $("cardDue").value;
+      let due = "";
+      if (dueInput) {
+        due = card.duedate && localDate(card.duedate) === dueInput
+          ? card.duedate
+          : `${dueInput}T00:00:00`;
+      }
       const updated = await api(`/api/boards/${state.board.id}/stacks/${card.stackId}/cards/${card.id}`, {
         method: "PUT",
         body: JSON.stringify({
           title: $("cardTitle").value.trim() || card.title,
           description: $("cardDescription").value,
-          duedate: $("cardDue").value,
+          duedate: due,
         }),
       });
+      // Deck's update response may omit labels; keep the ones already rendered.
+      if (!updated.labels) updated.labels = card.labels;
       Object.assign(card, updated);
       render();
       closeCard();
