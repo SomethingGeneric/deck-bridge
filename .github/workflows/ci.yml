@@ -42,4 +42,4 @@ jobs:
         run: node --check static/app.js
 
       - name: JS tests
-        run: node --test tests/js/
+        run: node --test tests/js/*.test.mjs
