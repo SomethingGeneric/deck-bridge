@@ -109,11 +109,7 @@ impl Deck {
             return Ok(resp);
         }
         let body = resp.text().await.unwrap_or_default();
-        Err(anyhow!(
-            "deck API {}: {}",
-            status,
-            body.chars().take(200).collect::<String>()
-        ))
+        Err(DeckHttpError { status, body }.into())
     }
 
     pub async fn boards(&self) -> Result<Vec<Board>> {
@@ -331,10 +327,30 @@ pub struct OcsBody<T> {
     pub data: T,
 }
 
+/// Deck answered a request with a non-success HTTP status.
+#[derive(Debug)]
+pub struct DeckHttpError {
+    pub status: reqwest::StatusCode,
+    pub body: String,
+}
+
+impl std::fmt::Display for DeckHttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "deck API {}: {}",
+            self.status,
+            self.body.chars().take(200).collect::<String>()
+        )
+    }
+}
+
+impl std::error::Error for DeckHttpError {}
+
 /// True when Deck rejected the credentials (expired/revoked app password).
 pub fn is_unauthorized(e: &anyhow::Error) -> bool {
-    let msg = e.to_string();
-    msg.contains(" 401 ") || msg.contains("401 Unauthorized")
+    e.downcast_ref::<DeckHttpError>()
+        .is_some_and(|err| err.status == reqwest::StatusCode::UNAUTHORIZED)
 }
 
 fn owner_uid(owner: Option<&serde_json::Value>) -> String {
@@ -403,22 +419,38 @@ fn base64_encode(input: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    fn http_error(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
+        DeckHttpError {
+            status,
+            body: body.to_string(),
+        }
+        .into()
+    }
+
     #[test]
     fn is_unauthorized_detects_401() {
-        // Same shape as the error built in `Deck::check`.
-        let e = anyhow!("deck API {}: {}", reqwest::StatusCode::UNAUTHORIZED, "nope");
+        let e = http_error(reqwest::StatusCode::UNAUTHORIZED, "bad app password");
         assert!(is_unauthorized(&e));
-        assert!(is_unauthorized(&anyhow!("deck API 401 : bad app password")));
+        assert_eq!(e.to_string(), "deck API 401 Unauthorized: bad app password");
     }
 
     #[test]
     fn is_unauthorized_false_for_500() {
-        let e = anyhow!(
-            "deck API {}: {}",
-            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
-            "boom"
-        );
+        let e = http_error(reqwest::StatusCode::INTERNAL_SERVER_ERROR, "boom");
         assert!(!is_unauthorized(&e));
+    }
+
+    #[test]
+    fn is_unauthorized_ignores_401_in_another_status_body() {
+        // Archiving card #401 makes an open card's save fail with a 404 body that names card 401.
+        let e = http_error(reqwest::StatusCode::NOT_FOUND, "card 401 is not on board 7");
+        assert!(!is_unauthorized(&e));
+        let e = http_error(reqwest::StatusCode::BAD_REQUEST, "401 Unauthorized");
+        assert!(!is_unauthorized(&e));
+        // Plain text errors do not carry a status and must not log the user out either.
+        assert!(!is_unauthorized(&anyhow!(
+            "deck API 404 NotFound: card 401 is not on board 7"
+        )));
     }
 
     #[test]
